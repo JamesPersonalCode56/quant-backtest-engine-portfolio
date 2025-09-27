@@ -1,324 +1,116 @@
-# Portfolio Backtesting Framework
+# portfolio_bt
 
-## Mục đích của Framework
+## Tổng quan
+`portfolio_bt` cung cấp bộ công cụ backtest danh mục dạng vector hóa, tập trung cho các chiến lược crypto futures nhưng có thể áp dụng cho mọi tập dữ liệu giá dạng bảng. Thư viện nhận vào dataframe vị thế (`df_pos`) và dataframe giá đóng cửa (`df_close`), tự căn chỉnh thời gian, tính phí giao dịch dựa trên turnover và xuất ra các metric hiệu suất cũng như biểu đồ phân tích.
 
-Framework này được thiết kế để cung cấp một hệ thống **backtesting portfolio** toàn diện, đặc biệt tối ưu hóa cho **cryptocurrency futures** và các tài sản tương tự. Mục đích chính bao gồm:
+- Xử lý được universe lớn nhờ toàn bộ phép toán đều vector hóa trên `pandas`/`numpy`
+- Hai chế độ phân bổ vốn `full_equal` và `partial_equal` phục vụ chiến lược equal-weight toàn tập hoặc top-N
+- Tính toán phí chuẩn hóa theo turnover để mô phỏng chi phí vào/ra vị thế futures
+- Tự động resample lợi nhuận về daily, thống kê thanh khoản giao dịch, drawdown, fitness, margin …
+- Cung cấp tập phương thức `plot_*` để trực quan hóa PnL, exposure, đóng góp từng symbol và turnover
 
-- **Backtesting hiệu quả**: Kiểm tra hiệu suất của các chiến lược đầu tư theo thời gian thực tế
-- **Mô phỏng phí giao dịch**: Tích hợp tính toán phí giao dịch realistic cho việc rebalancing thường xuyên
-- **Quản lý data**: Kết nối và truy vấn dữ liệu market từ remote database thông qua SSH tunnel
-- **Phân tích performance**: Cung cấp các metrics và visualization chi tiết cho việc đánh giá chiến lược
-
-## Phân tích Chức năng Chính
-
-### 1. Core Backtesting Engine (`backtest.py`)
-
-**Class chính: `BacktestInformation`**
-
-#### Hai chiến lược phân bổ vốn:
-
-**a) `full_equal` Mode:**
-- Phân bổ đều trên **toàn bộ universe** của symbols
-- Mỗi symbol active nhận weight = `allocation_fraction / n_symbols`
-- Phù hợp cho strategies muốn exposure cố định per symbol
-- Ví dụ: Universe 100 symbols, allocation_fraction=1.0 → mỗi symbol 1%
-
-**b) `partial_equal` Mode:**
-- Phân bổ đều chỉ trên **các symbols active** (positions ≠ 0)
-- Weight per active symbol = `allocation_fraction / num_active`
-- Có thể set `target_active` để warning nếu số lượng active khác expected
-- Ideal cho top-N strategies (VD: top-10 long/short)
-
-#### Tính năng backtesting:
-- **Fee Calculation**: Áp dụng fee rate đồng nhất (default 0.05%) lên turnover
-- **Performance Metrics**: Total profit, annual return, Sharpe ratio, turnover, fitness, max drawdown, Calmar ratio, hit rate, margin
-- **Exposure Analysis**: Average long, short, net và total exposure
-- **Visualization**: Cumulative PnL, yearly metrics table, symbol contributions
-
-### 2. Data Management System (`data/querylib.py`)
-
-#### Chức năng truy vấn dữ liệu:
-- **OHLCV Data**: Query dữ liệu giá theo thời gian, interval, symbols
-- **Funding Rate**: Truy vấn funding rate cho futures contracts
-- **Symbol Management**: List và filter available symbols theo exchange/contract type
-- **Multi-threading**: Hỗ trợ parallel queries cho performance tốt hơn
-- **Time Range Support**: Query theo khoảng thời gian linh hoạt
-
-#### Supported exchanges và contract types:
-- Exchanges: Binance và các exchanges khác
-- Contract types: `spot`, `usdm` (USD-M futures), `coinm` (Coin-M futures)
-- Intervals: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d, 1w, 1M
-
-### 3. SSH Tunnel Database Connection (`data/tunnel.py`)
-
-#### Tính năng kết nối:
-- **Secure Connection**: Kết nối database remote qua SSH tunnel
-- **Connection Pooling**: Quản lý pool connections hiệu quả
-- **Multi-database Support**: Hỗ trợ cả historical và live database
-- **Auto Cleanup**: Tự động cleanup resources khi thoát
-- **Thread-safe**: An toàn cho multi-threading environment
-
-#### Database configuration:
-- **Historical DB**: Port 5432, chứa dữ liệu lịch sử
-- **Live DB**: Port 65432, chứa dữ liệu real-time
-
-### 4. Configuration Management (`data/config.py`)
-
-- **Centralized Config**: Quản lý tất cả config ở một nơi
-- **Environment Override**: Support environment variables override
-- **Docker Support**: Specific config cho Docker deployment
-- **Validation**: Validate config trước khi sử dụng
-
-## Cách Sử dụng
-
-### 1. Cài đặt Dependencies
-
-```bash
-pip install -r requirements.txt
+## Cấu trúc gói
+```
+portfolio_bt/
+├── __init__.py              # Alias: PortfolioVectorizeBT → BacktestInformation (v1)
+├── backtest.py              # Bản triển khai gốc của BacktestInformation
+├── backtest_v2.py           # Phiên bản refactor với caching và helper tách riêng
+├── requirements.txt         # Dependencies tối thiểu để chạy notebook/plot
+└── README.md
 ```
 
-### 2. Cấu hình Database Connection
+## Thành phần chính
+### `backtest.BacktestInformation`
+- API chính được export qua `portfolio_bt.PortfolioVectorizeBT`
+- Align vị thế và giá, đảm bảo index thời gian chuẩn `datetime`
+- Tính weight theo chế độ `strategy_type` (`full_equal` hoặc `partial_equal`)
+- Tính gross return, turnover, fee từng symbol, net return và cumulative PnL
+- Tổng hợp metric và trade stats ngay khi khởi tạo; hỗ trợ `print_metrics()` và `print_allocation_summary()`
+- Bộ hàm `plot_*` để vẽ PnL, exposure, bảng metric năm, đóng góp symbol và heatmap turnover
 
-Chỉnh sửa `data/config.py`:
+### `backtest_v2.BacktestInformation`
+- Giữ nguyên chữ ký hàm, do đó có thể swap trực tiếp với bản v1
+- Refactor lại pipeline: tách bước chuẩn bị dữ liệu, tính toán và resample rõ ràng hơn
+- Thêm caching metric/drawdown để giảm tính toán lặp lại trong notebook
+- Sử dụng hằng số đặt tên rõ ràng (`DAYS_PER_YEAR`, `BASIS_POINTS_MULTIPLIER` ...)
+- Phù hợp cho các workflow cần đọc metric nhiều lần hoặc kết hợp nhiều plot
 
+## Metric trả về
+`BacktestInformation.metrics` (hoặc `get_metrics()` với bản v2) cung cấp các khóa chính:
+- `total_profit_perc`: Tổng lợi nhuận tính theo % trên toàn khoảng backtest
+- `annual_return_perc`: Lợi nhuận thường niên hoá dựa trên 365 ngày
+- `sharpe`: Sharpe ratio sử dụng daily return
+- `daily_turnover_perc`: Turnover trung bình theo ngày
+- `fitness`: Thước đo fitness (Sharpe * sqrt(|return|/turnover)) với ngưỡng turnover tối thiểu 12.5%
+- `max_drawdown_perc`: Max drawdown theo %
+- `calmar`: Calmar ratio
+- `hit_rate_perc`: Tỷ lệ ngày có lợi nhuận dương
+- `margin_bps`: Tổng lợi nhuận quy đổi sang basis points trên vốn sử dụng trung bình
+- `avg_profit_per_win_trade_perc` / `avg_loss_per_loss_trade_perc`: Lợi nhuận/lỗ trung bình mỗi trade
+- `num_trades`: (thuộc tính riêng, không nằm trong dict) số giao dịch được suy ra từ thay đổi vị thế
+
+Ngoài ra class còn lưu trữ `weight_df`, `turnover_by_symbol`, `cum_pnl`, các thước đo exposure trung bình (`avg_long_exposure`, `avg_short_exposure`, …) để tái sử dụng.
+
+## Phương thức trực quan hoá
+- `plot_pnl()`: Đường PnL tích luỹ sau phí
+- `plot_exposure()`: Biểu đồ long/short/net exposure theo thời gian
+- `plot_yearly_metrics_table()`: Bảng metric theo từng năm (Sharpe, MDD, Turnover, Return, Fitness)
+- `plot_symbol_contributions()`: Cột đóng góp % của từng symbol; tự động giới hạn top/bottom khi universe lớn
+- `plot_yearly_symbol_contributions()`: Cột đóng góp từng năm, bố trí dạng lưới
+- `plot_symbol_turnover_table()`: Heatmap turnover theo symbol/thời gian với tuỳ chọn tần suất và top-N
+
+## Dependencies
+Các module lõi chỉ phụ thuộc vào:
+- `pandas`
+- `numpy`
+- `matplotlib`
+- `seaborn`
+
+File `requirements.txt` vẫn giữ một số thư viện hỗ trợ môi trường notebook/SSH trong project lớn, nhưng không bắt buộc nếu bạn chỉ dùng các class backtest.
+
+## Ví dụ sử dụng nhanh
 ```python
-SSH_CONFIG = {
-    'host': 'your-ssh-server.com',
-    'username': 'your-username',
-    'key_path': '~/.ssh/id_ed25519',
-    'password': None,
-}
-
-DATABASE_CONFIG = {
-    'historical': {
-        'remote_port': 5432,
-        'db_name': 'quant',
-        'db_user': 'postgres',
-        'db_password': 'your-password',
-        'max_conn': 16
-    }
-}
-```
-
-### 3. Basic Usage - Import Framework
-
-```python
-# Import main components
-from backtest import BacktestInformation
-from data.querylib import *
+import numpy as np
 import pandas as pd
-```
+from portfolio_bt.backtest import BacktestInformation
 
-### 4. Query Data
+# Giả lập dữ liệu 3 symbol với bar 15 phút
+index = pd.date_range("2024-01-01", periods=96, freq="15T")
+symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
-```python
-# Query OHLCV data
-df_ohlcv = query_ohlcv_time(
-    symbol='BTCUSDT',
-    exchange='binance',
-    contract_type='usdm',
-    interval='1h',
-    start_time='2024-01-01T00:00:00',
-    end_time='2024-01-31T23:59:59'
+# Vị thế chuẩn hoá [-1, 0, 1]
+positions = pd.DataFrame(
+    np.random.choice([-1, 0, 1], size=(len(index), len(symbols))),
+    index=index, columns=symbols
 )
 
-# Query multiple symbols
-symbols = ['BTCUSDT', 'ETHUSDT', 'ADAUSDT']
-data_dict = query_ohlcv_multiple_symbols(
-    symbols=symbols,
-    exchange='binance',
-    contract_type='usdm',
-    interval='1d',
-    start_time='2024-01-01T00:00:00',
-    end_time='2024-12-31T23:59:59'
+# Giá đóng cửa giả lập
+prices = pd.DataFrame(
+    20000 + np.cumsum(np.random.randn(len(index), len(symbols)), axis=0),
+    index=index, columns=symbols
 )
 
-# Create close price DataFrame
-close_prices = {}
-for symbol, df in data_dict.items():
-    close_prices[symbol] = df.set_index('datetime')['close']
-daily_close = pd.DataFrame(close_prices)
-```
-
-### 5. Create Positions Signal
-
-```python
-# Example: Simple momentum strategy
-def create_momentum_positions(close_df, lookback=14, top_n=5):
-    returns = close_df.pct_change(lookback)
-    positions = pd.DataFrame(0, index=close_df.index, columns=close_df.columns)
-    
-    for date in returns.index[lookback:]:
-        # Long top performers, short bottom performers
-        daily_returns = returns.loc[date].dropna()
-        if len(daily_returns) >= top_n * 2:
-            top_long = daily_returns.nlargest(top_n).index
-            top_short = daily_returns.nsmallest(top_n).index
-            
-            positions.loc[date, top_long] = 1
-            positions.loc[date, top_short] = -1
-    
-    return positions
-
-# Generate positions
-positions = create_momentum_positions(daily_close, lookback=14, top_n=5)
-```
-
-### 6. Run Backtesting
-
-#### Partial Equal Mode (Top-N Strategy):
-
-```python
-# Run backtest với partial_equal mode
-backtest = BacktestInformation(
+bt = BacktestInformation(
     df_pos=positions,
-    df_close=daily_close,
-    fee_rate=0.0005,  # 0.05% fee
-    strategy_type='partial_equal',
-    allocation_fraction=1.0,  # 100% capital allocation
-    target_active=10  # Expect 10 active positions (5 long + 5 short)
-)
-
-# Print results
-backtest.print_allocation_summary()
-backtest.print_metrics()
-
-# Visualizations
-backtest.plot_pnl(figsize=(14, 7))
-backtest.plot_exposure(figsize=(14, 10))
-backtest.plot_yearly_metrics_table()
-backtest.plot_symbol_contributions(max_symbols=15)
-```
-
-#### Full Equal Mode:
-
-```python
-# Full equal allocation across universe
-backtest_full = BacktestInformation(
-    df_pos=positions,
-    df_close=daily_close,
+    df_close=prices,
     fee_rate=0.0005,
-    strategy_type='full_equal',
-    allocation_fraction=0.5  # 50% capital allocation
+    strategy_type="partial_equal",
+    allocation_fraction=0.5,
+    target_active=2,
 )
 
-# Compare results
-print("=== Full Equal Results ===")
-backtest_full.print_metrics()
+bt.print_metrics()
+bt.plot_pnl()
 ```
 
-### 7. Advanced Features
-
-#### Portfolio Analysis:
-
+Để dùng bản refactor, chỉ cần đổi import:
 ```python
-# Access detailed metrics
-metrics = backtest.metrics
-print(f"Annual Return: {metrics['annual_return_perc']:.2f}%")
-print(f"Sharpe Ratio: {metrics['sharpe']:.2f}")
-print(f"Max Drawdown: {metrics['max_drawdown_perc']:.2f}%")
-print(f"Daily Turnover: {metrics['daily_turnover_perc']:.2f}%")
-
-# Get exposure details
-print(f"Avg Long Exposure: {backtest.avg_long_exposure*100:.1f}%")
-print(f"Avg Short Exposure: {backtest.avg_short_exposure*100:.1f}%")
-print(f"Avg Net Exposure: {backtest.avg_net_exposure*100:.1f}%")
+from portfolio_bt.backtest_v2 import BacktestInformation  # API tương tự
 ```
 
-#### Export Results:
+## Lưu ý
+- Thư viện không bao gồm tầng lấy dữ liệu. Bạn cần chuẩn bị `df_pos` và `df_close` (vx: truy vấn từ database riêng hoặc file csv).
+- Các phương thức plot sử dụng `matplotlib` và `seaborn`; ensure môi trường notebook hoặc backend phù hợp.
+- Khi tái sử dụng trong packages khác, có thể import qua `portfolio_bt.PortfolioVectorizeBT` (trỏ về `backtest.BacktestInformation`).
 
-```python
-# Export positions for further analysis
-positions.to_csv('strategy_positions.csv')
-
-# Export cumulative PnL
-backtest.cum_pnl.to_csv('strategy_cumulative_pnl.csv')
-
-# Export weight allocations
-backtest.weight_df.to_csv('strategy_weights.csv')
-```
-
-### 8. Real-time Data Integration
-
-```python
-# Query latest data for live trading
-latest_prices = query_live_ohlcv(
-    symbol='BTCUSDT',
-    contract_type='usdm',
-    interval='1h',
-    limit=100
-)
-
-# Query latest funding rates
-funding_rates = query_lastest_funding(
-    symbol='BTCUSDT',
-    exchange='binance',
-    contract_type='usdm'
-)
-```
-
-### 9. Multi-Asset Universe Setup
-
-```python
-# Get all available symbols for an exchange
-available_symbols = list_available_symbols('binance', 'usdm')
-print(f"Available USDM futures: {len(available_symbols)}")
-
-# Filter by criteria (example: volume, market cap)
-liquid_symbols = available_symbols.head(50)['symbol'].tolist()
-
-# Query data for entire universe
-universe_data = query_ohlcv_multiple_symbols(
-    symbols=liquid_symbols,
-    exchange='binance',
-    contract_type='usdm',
-    interval='1d',
-    start_time='2024-01-01T00:00:00',
-    end_time='2024-12-31T23:59:59',
-    num_threads=8  # Parallel processing
-)
-```
-
-## Performance Tips
-
-1. **Multi-threading**: Sử dụng `num_threads` parameter cho queries lớn
-2. **Data Caching**: Cache dữ liệu đã query để tránh truy vấn lại
-3. **Memory Management**: Đối với universe lớn, xem xét chunking data
-4. **Connection Pooling**: Framework tự động quản lý connection pools
-
-## Troubleshooting
-
-### Common Issues:
-
-1. **SSH Connection Failed**: Kiểm tra SSH key path và permissions
-2. **Database Timeout**: Tăng connection timeout hoặc giảm concurrent queries  
-3. **Memory Issues**: Giảm số symbols hoặc time range trong một query
-4. **Data Missing**: Verify symbol names và contract types
-
-### Debugging:
-
-```python
-# Test SSH connection
-from data.tunnel import test_connection
-test_connection()
-
-# Test data integration
-from data.querylib import test_ssh_integration  
-test_ssh_integration()
-```
-
-## Structure Summary
-
-```
-portfolio_framework/
-├── backtest.py              # Core backtesting engine
-├── data/
-│   ├── __init__.py         # Package initialization
-│   ├── config.py           # Configuration management  
-│   ├── tunnel.py           # SSH tunnel database manager
-│   └── querylib.py         # Data querying functions
-├── requirements.txt         # Dependencies
-└── README.md               # This documentation
-```
-
-Framework này cung cấp một solution complete cho việc research, backtest và analyze các portfolio strategies, đặc biệt tối ưu cho cryptocurrency markets với khả năng scale và performance cao.
+Framework được tối ưu để cắm vào pipeline backtest nội bộ, nhưng vẫn đủ nhẹ để nhúng vào notebook khám phá chiến lược.
