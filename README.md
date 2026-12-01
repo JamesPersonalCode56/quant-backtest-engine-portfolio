@@ -1,7 +1,7 @@
 # portfolio_bt
 
 ## Tổng quan
-`portfolio_bt` cung cấp bộ công cụ backtest danh mục dạng vector hóa, tập trung cho các chiến lược crypto futures nhưng có thể áp dụng cho mọi tập dữ liệu giá dạng bảng. Thư viện nhận vào dataframe vị thế (`df_pos`) và dataframe giá đóng cửa (`df_close`), tự căn chỉnh thời gian, tính phí giao dịch dựa trên turnover và xuất ra các metric hiệu suất cũng như biểu đồ phân tích.
+`portfolio_bt` cung cấp bộ công cụ backtest danh mục dạng vector hóa, tập trung cho các chiến lược crypto futures nhưng có thể áp dụng cho mọi tập dữ liệu giá dạng bảng. Thư viện nhận vào dataframe vị thế (`Position`) và dataframe giá đóng cửa (`Close`), tự căn chỉnh thời gian, tính phí giao dịch dựa trên turnover và xuất ra các metric hiệu suất cũng như biểu đồ phân tích.
 
 - Xử lý được universe lớn nhờ toàn bộ phép toán đều vector hóa trên `pandas`/`numpy`
 - Hai chế độ phân bổ vốn `full_equal` và `partial_equal` phục vụ chiến lược equal-weight toàn tập hoặc top-N
@@ -12,44 +12,45 @@
 ## Cấu trúc gói
 ```
 portfolio_bt/
-├── __init__.py              # Alias: PortfolioVectorizeBT → BacktestInformation (v1)
-├── backtest.py              # Bản triển khai gốc của BacktestInformation
-├── backtest_v2.py           # Phiên bản refactor với caching và helper tách riêng
-├── requirements.txt         # Dependencies tối thiểu để chạy notebook/plot
+├── __init__.py              # Alias: VectorizeBT → BacktestInformation
+├── backtest.py              # BacktestInformation (lõi tính toán + plot)
+├── pyproject.toml           # Metadata và dependencies
 └── README.md
 ```
 
 ## Thành phần chính
 ### `backtest.BacktestInformation`
-- API chính được export qua `portfolio_bt.PortfolioVectorizeBT`
-- Align vị thế và giá, đảm bảo index thời gian chuẩn `datetime`
+- API chính được export qua `portfolio_bt.VectorizeBT` (cùng alias với single-asset engine)
+- Tham số đồng bộ với single-asset engine: `Position`, `Close`, `round_trip_fee` (chia đôi thành `self.fee` one-way), `periods_per_year`; chuỗi phí theo bar là `fee_cost`
+- Align vị thế và giá, đảm bảo index thời gian chuẩn `datetime`; vị thế NaN được coi là flat
+- Vị thế tại bar t được quyết định ở close của t và ăn lợi nhuận của bar t+1
 - Tính weight theo chế độ `strategy_type` (`full_equal` hoặc `partial_equal`)
 - Tính gross return, turnover, fee từng symbol, net return và cumulative PnL
-- Tổng hợp metric và trade stats ngay khi khởi tạo; hỗ trợ `print_metrics()` và `print_allocation_summary()`
+- Tổng hợp metric và trade stats ngay khi khởi tạo (dict `metrics_dict` / `get_metrics()`; `metrics()` in báo cáo như single-asset engine); hỗ trợ `print_metrics()` và `print_allocation_summary()`
+- Phần lõi (weight, turnover, fee, trade stats) chạy trên numpy; trade stats không dùng vòng lặp theo symbol
 - Bộ hàm `plot_*` để vẽ PnL, exposure, bảng metric năm, đóng góp symbol và heatmap turnover
 
-### `backtest_v2.BacktestInformation`
-- Giữ nguyên chữ ký hàm, do đó có thể swap trực tiếp với bản v1
-- Refactor lại pipeline: tách bước chuẩn bị dữ liệu, tính toán và resample rõ ràng hơn
-- Thêm caching metric/drawdown để giảm tính toán lặp lại trong notebook
-- Sử dụng hằng số đặt tên rõ ràng (`DAYS_PER_YEAR`, `BASIS_POINTS_MULTIPLIER` ...)
-- Phù hợp cho các workflow cần đọc metric nhiều lần hoặc kết hợp nhiều plot
-
 ## Metric trả về
-`BacktestInformation.metrics` (hoặc `get_metrics()` với bản v2) cung cấp các khóa chính:
+`BacktestInformation.metrics_dict` (hoặc `get_metrics()`) cung cấp các khóa chính:
 - `total_profit_perc`: Tổng lợi nhuận tính theo % trên toàn khoảng backtest
 - `annual_return_perc`: Lợi nhuận thường niên hoá dựa trên 365 ngày
 - `sharpe`: Sharpe ratio sử dụng daily return
 - `daily_turnover_perc`: Turnover trung bình theo ngày
 - `fitness`: Thước đo fitness (Sharpe * sqrt(|return|/turnover)) với ngưỡng turnover tối thiểu 12.5%
-- `max_drawdown_perc`: Max drawdown theo %
+- `max_drawdown_perc`: Max drawdown theo %, equity bắt đầu từ 1.0 (tính cả lỗ ngay từ đầu kỳ)
 - `calmar`: Calmar ratio
 - `hit_rate_perc`: Tỷ lệ ngày có lợi nhuận dương
-- `margin_bps`: Tổng lợi nhuận quy đổi sang basis points trên vốn sử dụng trung bình
-- `avg_profit_per_win_trade_perc` / `avg_loss_per_loss_trade_perc`: Lợi nhuận/lỗ trung bình mỗi trade
+- `margin_bps`: Net PnL trên tổng turnover (bps trên mỗi đơn vị notional giao dịch)
+- `avg_profit_per_win_trade_perc` / `avg_loss_per_loss_trade_perc`: Lợi nhuận/lỗ trung bình mỗi trade (% NAV, đã trừ phí; tổng PnL các trade bằng tổng net PnL)
 - `num_trades`: (thuộc tính riêng, không nằm trong dict) số giao dịch được suy ra từ thay đổi vị thế
 
 Ngoài ra class còn lưu trữ `weight_df`, `turnover_by_symbol`, `cum_pnl`, các thước đo exposure trung bình (`avg_long_exposure`, `avg_short_exposure`, …) để tái sử dụng.
+
+## API đồng bộ với single-asset engine
+- Dữ liệu: `df` (timeline theo bar: `gain`, `fee_cost`, `total_gain_after_fee`, `equity`...), `df2` (chỉ các bar có giao dịch), `trades` (sổ lệnh theo từng mã: `symbol`, `side`, `entry_time`, `exit_time`, `net_pnl`, `is_open`...). PnL tính theo phân số vốn gốc.
+- Metric: `MDD()`, `Ulcer_Index()`, `CDaR()`, `Return()`, `CAGR_MDD_Ratio()`, `Total_Return_Percent[_After_Fee]()`, `Sharpe[_after_fee]()`, `Hitrate[_long/_short/_per_day/_per_week/_per_month]()`, `AvgWinLoss()`, `Kelly_Criterion()`, `Profit_per_trade/day/year()`, `Trading_per_day()`, `Margin[_after_fee]()`, `Count_day_trade()`, `Overnight_holding()`, `Longest_consecutive_losing_days()`, `Number_of_trade()`.
+- Báo cáo/plot: `analyze()`, `metrics()`, `plot_dashboard()`, `plot_monthly_returns_heatmap()`; tiện ích `normalize_df`, `resample`.
+- Khác biệt do là danh mục: lệnh là một chuỗi cùng chiều của một mã; benchmark là long đều toàn universe; exposure thay cho position size; không có `initial_capital` nên PnL là phân số vốn.
 
 ## Phương thức trực quan hoá
 - `plot_pnl()`: Đường PnL tích luỹ sau phí
@@ -66,7 +67,6 @@ Các module lõi chỉ phụ thuộc vào:
 - `matplotlib`
 - `seaborn`
 
-File `requirements.txt` vẫn giữ một số thư viện hỗ trợ môi trường notebook/SSH trong project lớn, nhưng không bắt buộc nếu bạn chỉ dùng các class backtest.
 
 ## Ví dụ sử dụng nhanh
 ```python
@@ -91,9 +91,9 @@ prices = pd.DataFrame(
 )
 
 bt = BacktestInformation(
-    df_pos=positions,
-    df_close=prices,
-    fee_rate=0.0005,
+    Position=positions,
+    Close=prices,
+    round_trip_fee=0.001,
     strategy_type="partial_equal",
     allocation_fraction=0.5,
     target_active=2,
@@ -103,14 +103,9 @@ bt.print_metrics()
 bt.plot_pnl()
 ```
 
-Để dùng bản refactor, chỉ cần đổi import:
-```python
-from portfolio_bt.backtest_v2 import BacktestInformation  # API tương tự
-```
-
 ## Lưu ý
-- Thư viện không bao gồm tầng lấy dữ liệu. Bạn cần chuẩn bị `df_pos` và `df_close` (vx: truy vấn từ database riêng hoặc file csv).
+- Thư viện không bao gồm tầng lấy dữ liệu. Bạn cần chuẩn bị `Position` và `Close` (vx: truy vấn từ database riêng hoặc file csv).
 - Các phương thức plot sử dụng `matplotlib` và `seaborn`; ensure môi trường notebook hoặc backend phù hợp.
-- Khi tái sử dụng trong packages khác, có thể import qua `portfolio_bt.PortfolioVectorizeBT` (trỏ về `backtest.BacktestInformation`).
+- Khi tái sử dụng trong packages khác, có thể import qua `portfolio_bt.VectorizeBT` (trỏ về `backtest.BacktestInformation`).
 
 Framework được tối ưu để cắm vào pipeline backtest nội bộ, nhưng vẫn đủ nhẹ để nhúng vào notebook khám phá chiến lược.

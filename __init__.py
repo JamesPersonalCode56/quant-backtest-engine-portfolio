@@ -1,1 +1,1 @@
-from .backtest import BacktestInformation as PortfolioVectorizeBT
+from .backtest import BacktestInformation as VectorizeBT
